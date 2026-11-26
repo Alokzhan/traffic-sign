@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { postForm, getJSON, asset } from "./api";
 
 const DISCLAIMER =
@@ -155,7 +155,7 @@ function NlpAdvisoryCard({ advisory, narrative, hasMl, deepConf, mlConf }) {
 }
 
 /* ---------- Predict ---------- */
-function Predict({ s }) {
+function Predict({ s, onOpenLive }) {
   const [preview, setPreview] = useState(null);
   const [res, setRes] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -179,6 +179,27 @@ function Predict({ s }) {
   return (
     <section>
       <DropZone onFiles={onFiles} label="Traffic sign ya image chunein" />
+      <div style={{ display: "flex", justifyContent: "center", marginTop: "12px", marginBottom: "16px" }}>
+        <button
+          type="button"
+          onClick={onOpenLive}
+          style={{
+            background: "var(--grad-btn)",
+            color: "#fff",
+            display: "inline-flex",
+            alignItems: "center",
+            gap: "8px",
+            padding: "9px 18px",
+            fontSize: "0.88rem",
+            fontWeight: 600,
+            borderRadius: "var(--radius-sm)",
+            cursor: "pointer",
+            boxShadow: "0 0 16px rgba(99,102,241,0.35)"
+          }}
+        >
+          📹 Open Live Webcam / Camera
+        </button>
+      </div>
       <Busy on={busy} /><Err msg={err} />
       {res && (
         <>
@@ -200,6 +221,408 @@ function Predict({ s }) {
           <h3>Class probabilities</h3>
           <Bars classes={res.classes} probs={res.probs} top={res.top} />
         </>
+      )}
+    </section>
+  );
+}
+
+/* ---------- Live Webcam ---------- */
+function LiveWebcam({ s }) {
+  const videoRef = useRef(null);
+  const streamRef = useRef(null);
+  const inFlight = useRef(false);
+  const hist = useRef([]);
+
+  const [on, setOn] = useState(false);
+  const [scanning, setScanning] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [devices, setDevices] = useState([]);
+  const [selectedDev, setSelectedDev] = useState("");
+  const [liveResult, setLiveResult] = useState(null);
+  const [snapshotResult, setSnapshotResult] = useState(null);
+  const [snapshotPreview, setSnapshotPreview] = useState(null);
+  const [busySnapshot, setBusySnapshot] = useState(false);
+
+  // Stop camera tracks cleanly
+  function stopCamera() {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+    setOn(false);
+    setLiveResult(null);
+  }
+
+  // Auto-start camera on mount and clean up on unmount
+  useEffect(() => {
+    startCamera();
+    return () => stopCamera();
+  }, []);
+
+  // Ensure video element syncs when stream is ready
+  useEffect(() => {
+    if (on && videoRef.current && streamRef.current) {
+      videoRef.current.muted = true;
+      videoRef.current.playsInline = true;
+      videoRef.current.srcObject = streamRef.current;
+      videoRef.current.play().catch((e) => console.warn("Video sync play error:", e));
+    }
+  }, [on]);
+
+  async function startCamera(devId = selectedDev) {
+    setErr("");
+    setBusy(true);
+
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setErr("Aapke browser mein camera access support nahi hai ya connection secure nahi hai. Kripya app ko http://127.0.0.1:5173 ya localhost par kholein.");
+      setBusy(false);
+      return;
+    }
+
+    // Stop previous track if running
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    }
+
+    const attempts = [];
+    if (devId) {
+      attempts.push({ video: { deviceId: { exact: devId } }, audio: false });
+    }
+    const isMobile = typeof navigator !== "undefined" && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || "");
+    if (isMobile) {
+      attempts.push(
+        { video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false },
+        { video: { facingMode: "user" }, audio: false }
+      );
+    } else {
+      attempts.push(
+        { video: { width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false },
+        { video: { facingMode: "user" }, audio: false }
+      );
+    }
+    attempts.push({ video: true, audio: false });
+
+    let st = null;
+    let lastErr = null;
+    for (const c of attempts) {
+      try {
+        st = await navigator.mediaDevices.getUserMedia(c);
+        if (st) break;
+      } catch (e) {
+        lastErr = e;
+      }
+    }
+
+    if (!st) {
+      let msg = "Camera open nahi ho paaya: " + (lastErr?.message || "Unknown error");
+      if (lastErr?.name === "NotAllowedError" || lastErr?.name === "PermissionDeniedError") {
+        msg = "Camera permission DENIED! Kripya browser address bar me lock (🔒) icon par click karke Camera ALLOW karein aur page refresh karein.";
+      } else if (lastErr?.name === "NotFoundError" || lastErr?.name === "DevicesNotFoundError") {
+        msg = "Koi webcam ya camera device detect nahi hua. Kripya camera check karein.";
+      } else if (lastErr?.name === "NotReadableError" || lastErr?.name === "TrackStartError") {
+        msg = "Camera kisi doosri application (jaise Zoom/Teams/OBS) me busy hai. Kripya use band karke dobara try karein.";
+      }
+      setErr(msg);
+      setBusy(false);
+      return;
+    }
+
+    streamRef.current = st;
+    if (videoRef.current) {
+      videoRef.current.muted = true;
+      videoRef.current.playsInline = true;
+      videoRef.current.srcObject = st;
+      videoRef.current.onloadedmetadata = () => {
+        videoRef.current?.play().catch((playErr) => console.warn("Video metadata play error:", playErr));
+      };
+      try {
+        await videoRef.current.play();
+      } catch (playErr) {
+        console.warn("Direct play error:", playErr);
+      }
+    }
+
+    try {
+      const all = await navigator.mediaDevices.enumerateDevices();
+      const vDevs = all.filter((d) => d.kind === "videoinput");
+      setDevices(vDevs);
+      if (vDevs.length > 0 && !devId) {
+        const activeTrack = st.getVideoTracks()[0];
+        const s = activeTrack.getSettings?.();
+        if (s?.deviceId) setSelectedDev(s.deviceId);
+      }
+    } catch (_) {}
+
+    setOn(true);
+    setBusy(false);
+    hist.current = [];
+  }
+
+  // Continuous real-time scan loop
+  useEffect(() => {
+    if (!on || !scanning) return;
+    const canvas = document.createElement("canvas");
+    canvas.width = 224;
+    canvas.height = 224;
+    const ctx = canvas.getContext("2d");
+
+    const interval = setInterval(async () => {
+      const v = videoRef.current;
+      if (!v || !v.videoWidth || inFlight.current) return;
+      inFlight.current = true;
+      try {
+        const side = Math.min(v.videoWidth, v.videoHeight) * 0.65;
+        const sx = (v.videoWidth - side) / 2;
+        const sy = (v.videoHeight - side) / 2;
+        ctx.drawImage(v, sx, sy, side, side, 0, 0, 224, 224);
+
+        const blob = await new Promise((res) => canvas.toBlob(res, "image/jpeg", 0.85));
+        if (!blob) return;
+
+        const fd = new FormData();
+        fd.append("file", blob, "live_frame.jpg");
+
+        const r = await postForm("/api/predict?cam=0", fd);
+        hist.current = [...hist.current.slice(-3), r.probs];
+        const n = hist.current.length;
+        const avg = r.probs.map((_, i) => hist.current.reduce((sum, p) => sum + p[i], 0) / n);
+        const top = avg.indexOf(Math.max(...avg));
+        const ent = -avg.reduce((a, val) => a + val * Math.log(val + 1e-9), 0) / Math.log(avg.length);
+
+        setLiveResult({
+          ...r,
+          probs: avg,
+          top,
+          name: r.classes[top],
+          conf: avg[top],
+          entropy: ent,
+          frameCount: n
+        });
+      } catch (_) {
+        // Drop network frame errors
+      } finally {
+        inFlight.current = false;
+      }
+    }, 650);
+
+    return () => clearInterval(interval);
+  }, [on, scanning]);
+
+  // Snapshot with Grad-CAM and deep explain
+  async function takeSnapshot() {
+    const v = videoRef.current;
+    if (!v || !v.videoWidth) return;
+    setBusySnapshot(true);
+    setErr("");
+    try {
+      const canvas = document.createElement("canvas");
+      canvas.width = v.videoWidth;
+      canvas.height = v.videoHeight;
+      canvas.getContext("2d").drawImage(v, 0, 0);
+
+      const blob = await new Promise((res) => canvas.toBlob(res, "image/jpeg", 0.95));
+      const dataUrl = canvas.toDataURL("image/jpeg", 0.95);
+      setSnapshotPreview(dataUrl);
+
+      const fd = new FormData();
+      fd.append("file", blob, "snapshot.jpg");
+      const r = await postForm("/api/predict?cam=1", fd);
+      setSnapshotResult(r);
+    } catch (e) {
+      setErr("Snapshot analysis error: " + e.message);
+    } finally {
+      setBusySnapshot(false);
+    }
+  }
+
+  return (
+    <section>
+      <p className="muted">
+        Traffic sign ko camera ke center wale <b>viewfinder box</b> mein rakhein. Model real-time mein video frames scan karega aur 5-frame temporal smoothing ke saath accurate prediction dega.
+      </p>
+
+      {/* Camera Toolbar */}
+      <div className="camera-toolbar">
+        {!on ? (
+          <button type="button" onClick={() => startCamera()} disabled={busy} style={{ background: "var(--grad-btn)" }}>
+            ▶ Start Webcam / Camera
+          </button>
+        ) : (
+          <>
+            <button type="button" onClick={stopCamera} style={{ background: "rgba(239,68,68,0.2)", border: "1px solid #ef4444", color: "#fca5a5" }}>
+              ⏹ Stop Camera
+            </button>
+            <button
+              type="button"
+              onClick={() => setScanning(!scanning)}
+              style={{
+                background: scanning ? "rgba(16,185,129,0.15)" : "rgba(255,255,255,0.06)",
+                border: "1px solid " + (scanning ? "#10b981" : "var(--border)"),
+                color: scanning ? "#34d399" : "var(--text2)"
+              }}
+            >
+              {scanning ? "⏸ Pause Live Scan" : "▶ Resume Live Scan"}
+            </button>
+            <button
+              type="button"
+              onClick={takeSnapshot}
+              disabled={busySnapshot}
+              style={{ background: "var(--grad-card)", border: "1px solid var(--cyan)", color: "var(--cyan)" }}
+            >
+              {busySnapshot ? "Analyzing…" : "📸 Capture & Deep Explain"}
+            </button>
+          </>
+        )}
+
+        {devices.length > 1 && (
+          <select
+            className="camera-select"
+            value={selectedDev}
+            onChange={(e) => {
+              setSelectedDev(e.target.value);
+              if (on) startCamera(e.target.value);
+            }}
+          >
+            {devices.map((d, i) => (
+              <option key={d.deviceId} value={d.deviceId}>
+                📷 {d.label || `Camera ${i + 1}`}
+              </option>
+            ))}
+          </select>
+        )}
+      </div>
+
+      <Busy on={busy} /><Err msg={err} />
+
+      {/* Live Video + Result Layout */}
+      <div className="live-layout">
+        <div>
+          <div className="vwrap">
+            <video
+              ref={videoRef}
+              playsInline
+              muted
+              autoPlay
+              style={{ display: on ? "block" : "none" }}
+            />
+            {on && (
+              <div className="viewfinder">
+                {scanning && <div className="scan-line" />}
+              </div>
+            )}
+            {!on && !busy && (
+              <div style={{ textAlign: "center", color: "var(--text3)", padding: "24px 20px" }}>
+                <div style={{ fontSize: "2.8rem", marginBottom: "10px" }}>📹</div>
+                <div style={{ fontWeight: 600, color: "var(--text)", fontSize: "1.05rem" }}>Camera is currently OFF</div>
+                <div style={{ fontSize: "0.85rem", marginTop: "6px", color: "var(--text3)" }}>
+                  Browser me Camera allow karein ya upar <b>"▶ Start Webcam / Camera"</b> click karein.
+                </div>
+              </div>
+            )}
+            {busy && !on && (
+              <div style={{ textAlign: "center", color: "var(--cyan)", padding: "24px 20px" }}>
+                <div style={{ fontSize: "2.2rem", marginBottom: "10px" }}>⏳</div>
+                <div style={{ fontWeight: 600 }}>Webcam initialize ho raha hai…</div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Live Scan Results Side */}
+        <div>
+          {on && liveResult && (
+            <div className="live-side-card">
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <span className="live-indicator">{scanning ? "LIVE SCANNING" : "SCAN PAUSED"}</span>
+                <span style={{ fontSize: "0.75rem", color: "var(--text3)" }}>{liveResult.frameCount} frames avg</span>
+              </div>
+
+              <Verdict
+                name={liveResult.name}
+                conf={liveResult.conf}
+                ent={liveResult.entropy}
+                s={s}
+                isOther={liveResult.is_other}
+              />
+
+              {liveResult.advisory && (
+                <div style={{
+                  background: "rgba(255,255,255,0.02)",
+                  border: "1px solid var(--border)",
+                  borderRadius: "var(--radius-sm)",
+                  padding: "10px 14px"
+                }}>
+                  <div style={{ fontSize: "0.84rem", fontWeight: 600, color: "var(--text)", marginBottom: "4px" }}>
+                    🚗 {liveResult.advisory.action_en}
+                  </div>
+                  <div style={{ fontSize: "0.80rem", color: "var(--text2)" }}>
+                    🇮🇳 {liveResult.advisory.action_hi}
+                  </div>
+                </div>
+              )}
+
+              {liveResult.model_input && (
+                <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+                  <img
+                    src={liveResult.model_input}
+                    alt="model input"
+                    style={{ width: "48px", height: "48px", borderRadius: "6px", border: "1px solid var(--border)" }}
+                  />
+                  <div style={{ fontSize: "0.78rem", color: "var(--text3)" }}>
+                    Model Input (CLAHE contrast normalized)
+                  </div>
+                </div>
+              )}
+
+              <h4 style={{ fontSize: "0.88rem", marginTop: "4px", color: "var(--text)" }}>Top Probabilities</h4>
+              <Bars classes={liveResult.classes} probs={liveResult.probs} top={liveResult.top} />
+            </div>
+          )}
+
+          {!on && (
+            <div className="live-side-card" style={{ textAlign: "center", padding: "30px 20px" }}>
+              <h4 style={{ color: "var(--text2)", marginBottom: "8px" }}>Live Recognition Ready</h4>
+              <p style={{ fontSize: "0.85rem", color: "var(--text3)", margin: 0 }}>
+                Webcam chalu karne par model automatically sign ko track karega aur real-time advisory dikhaayega.
+              </p>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Deep Snapshot Result if user clicked Snapshot */}
+      {snapshotResult && (
+        <div style={{ marginTop: "28px", borderTop: "1px solid var(--border)", paddingTop: "20px" }}>
+          <h3>📸 Snapshot Deep Analysis</h3>
+          <Verdict
+            name={snapshotResult.name}
+            conf={snapshotResult.conf}
+            ent={snapshotResult.entropy}
+            s={s}
+            isOther={snapshotResult.is_other}
+          />
+          <NlpAdvisoryCard
+            advisory={snapshotResult.advisory}
+            narrative={snapshotResult.narrative}
+            hasMl={snapshotResult.has_ml_ensemble}
+            deepConf={snapshotResult.deep_conf}
+            mlConf={snapshotResult.ml_conf}
+          />
+          <div className="grid3" style={{ marginTop: "18px" }}>
+            <figure><img src={snapshotPreview} alt="snapshot" /><figcaption>Captured Frame</figcaption></figure>
+            <figure><img src={snapshotResult.model_input} alt="input" /><figcaption>Model input (48×48 + CLAHE)</figcaption></figure>
+            {snapshotResult.gradcam && (
+              <figure><img src={snapshotResult.gradcam} alt="gradcam" /><figcaption>Grad-CAM Heatmap</figcaption></figure>
+            )}
+          </div>
+          <h3>Class Probabilities (Snapshot)</h3>
+          <Bars classes={snapshotResult.classes} probs={snapshotResult.probs} top={snapshotResult.top} />
+        </div>
       )}
     </section>
   );
@@ -511,6 +934,7 @@ function NlpAssistant() {
 /* ---------- App ---------- */
 const TABS = [
   ["predict", "🔍 Predict + Explain"],
+  ["live", "📹 Live Webcam"],
   ["nlp", "💬 NLP Driver Assistant"],
   ["robust", "🧪 Robustness Lab"],
   ["batch", "📦 Batch"],
@@ -560,7 +984,8 @@ export default function App() {
         </aside>
         <main>
           <nav>{TABS.map(([k, l]) => (<button key={k} className={tab === k ? "active" : ""} onClick={() => setTab(k)}>{l}</button>))}</nav>
-          {tab === "predict" && <Predict s={s} />}
+          {tab === "predict" && <Predict s={s} onOpenLive={() => setTab("live")} />}
+          {tab === "live" && <LiveWebcam s={s} />}
           {tab === "nlp" && <NlpAssistant />}
           {tab === "robust" && <Robustness />}
           {tab === "batch" && <Batch s={s} />}
