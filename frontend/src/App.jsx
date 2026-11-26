@@ -179,7 +179,7 @@ function Predict({ s, onOpenLive }) {
   return (
     <section>
       <DropZone onFiles={onFiles} label="Traffic sign ya image chunein" />
-      <div style={{ display: "flex", justifyContent: "center", marginTop: "12px", marginBottom: "16px" }}>
+      <div style={{ display: "flex", justifyContent: "center", gap: "12px", marginTop: "12px", marginBottom: "16px", flexWrap: "wrap" }}>
         <button
           type="button"
           onClick={onOpenLive}
@@ -189,16 +189,45 @@ function Predict({ s, onOpenLive }) {
             display: "inline-flex",
             alignItems: "center",
             gap: "8px",
-            padding: "9px 18px",
-            fontSize: "0.88rem",
+            padding: "9px 20px",
+            fontSize: "0.9rem",
             fontWeight: 600,
             borderRadius: "var(--radius-sm)",
             cursor: "pointer",
             boxShadow: "0 0 16px rgba(99,102,241,0.35)"
           }}
         >
-          📹 Open Live Webcam / Camera
+          📹 Open Live Webcam Scanner
         </button>
+        <label
+          style={{
+            background: "rgba(255,255,255,0.06)",
+            border: "1px solid var(--border-hi)",
+            color: "var(--cyan)",
+            display: "inline-flex",
+            alignItems: "center",
+            gap: "8px",
+            padding: "9px 18px",
+            fontSize: "0.88rem",
+            fontWeight: 600,
+            borderRadius: "var(--radius-sm)",
+            cursor: "pointer"
+          }}
+        >
+          <input
+            type="file"
+            accept="image/*"
+            capture="environment"
+            hidden
+            onChange={(e) => {
+              if (e.target.files && e.target.files[0]) {
+                onFiles([e.target.files[0]]);
+                e.target.value = "";
+              }
+            }}
+          />
+          📸 Quick Camera Snap
+        </label>
       </div>
       <Busy on={busy} /><Err msg={err} />
       {res && (
@@ -257,24 +286,40 @@ function LiveWebcam({ s }) {
     setLiveResult(null);
   }
 
-  // Cleanup on unmount
+  // Auto-start camera on mount and clean up on unmount
   useEffect(() => {
+    startCamera();
     return () => stopCamera();
   }, []);
+
+  // Sync stream to video element whenever state changes
+  useEffect(() => {
+    if (on && videoRef.current && streamRef.current) {
+      const v = videoRef.current;
+      if (v.srcObject !== streamRef.current) {
+        v.muted = true;
+        v.playsInline = true;
+        v.srcObject = streamRef.current;
+      }
+      v.play().catch((e) => console.warn("Video sync play error:", e));
+    }
+  }, [on]);
 
   async function startCamera(devId = selectedDev) {
     setErr("");
     setBusy(true);
 
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      setErr("Aapke browser mein camera access support nahi hai ya connection secure nahi hai. Kripya app ko http://127.0.0.1:5173 ya localhost par kholein.");
+    if (!navigator?.mediaDevices?.getUserMedia) {
+      setErr("Aapke browser mein camera access support nahi hai ya connection secure nahi hai. Kripya app ko http://localhost:5173 ya http://127.0.0.1:5173 par kholein (direct IP se access karne par browser security camera block karti hai).");
       setBusy(false);
       return;
     }
 
     // Stop previous track if running
     if (streamRef.current) {
-      streamRef.current.getTracks().forEach((t) => t.stop());
+      try {
+        streamRef.current.getTracks().forEach((t) => t.stop());
+      } catch (_) {}
       streamRef.current = null;
     }
 
@@ -282,11 +327,11 @@ function LiveWebcam({ s }) {
     if (devId) {
       attempts.push({ video: { deviceId: { exact: devId } }, audio: false });
     }
-    attempts.push(
-      { video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false },
-      { video: { facingMode: "user" }, audio: false },
-      { video: true, audio: false }
-    );
+    // Universal most-compatible constraint FIRST (never triggers OverconstrainedError on PC webcams)
+    attempts.push({ video: true, audio: false });
+    attempts.push({ video: { width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
+    attempts.push({ video: { facingMode: { ideal: "environment" } }, audio: false });
+    attempts.push({ video: { facingMode: "user" }, audio: false });
 
     let st = null;
     let lastErr = null;
@@ -302,11 +347,13 @@ function LiveWebcam({ s }) {
     if (!st) {
       let msg = "Camera open nahi ho paaya: " + (lastErr?.message || "Unknown error");
       if (lastErr?.name === "NotAllowedError" || lastErr?.name === "PermissionDeniedError") {
-        msg = "Camera permission DENIED! Kripya browser address bar me lock (🔒) icon par click karke Camera ALLOW karein aur page refresh karein.";
+        msg = "⚠️ Camera permission DENIED! Browser address bar me lock (🔒) ya tune icon par click karke Camera ALLOW karein aur page reload karein.";
       } else if (lastErr?.name === "NotFoundError" || lastErr?.name === "DevicesNotFoundError") {
-        msg = "Koi webcam ya camera device detect nahi hua. Kripya camera check karein.";
+        msg = "⚠️ Koi webcam ya camera device detect nahi hua. Kripya camera check karein.";
       } else if (lastErr?.name === "NotReadableError" || lastErr?.name === "TrackStartError") {
-        msg = "Camera kisi doosri application (jaise Zoom/Teams/OBS) me busy hai. Kripya use band karke dobara try karein.";
+        msg = "⚠️ Camera kisi doosri application (jaise Zoom/Teams/OBS ya doosre tab) me busy hai. Kripya use band karke dobara try karein.";
+      } else if (lastErr?.name === "OverconstrainedError") {
+        msg = "⚠️ Camera constraints match nahi hue. Dobara try karein.";
       }
       setErr(msg);
       setBusy(false);
@@ -314,10 +361,21 @@ function LiveWebcam({ s }) {
     }
 
     streamRef.current = st;
+    setOn(true);
+    setBusy(false);
+    hist.current = [];
+
     if (videoRef.current) {
-      videoRef.current.srcObject = st;
+      const v = videoRef.current;
+      v.muted = true;
+      v.playsInline = true;
+      v.autoplay = true;
+      v.srcObject = st;
+      v.onloadedmetadata = () => {
+        v.play().catch((playErr) => console.warn("Video metadata play error:", playErr));
+      };
       try {
-        await videoRef.current.play();
+        await v.play();
       } catch (playErr) {
         console.warn("Video play error:", playErr);
       }
@@ -333,10 +391,6 @@ function LiveWebcam({ s }) {
         if (s?.deviceId) setSelectedDev(s.deviceId);
       }
     } catch (_) {}
-
-    setOn(true);
-    setBusy(false);
-    hist.current = [];
   }
 
   // Continuous real-time scan loop
@@ -485,11 +539,30 @@ function LiveWebcam({ s }) {
                 {scanning && <div className="scan-line" />}
               </div>
             )}
-            {!on && !busy && (
-              <div style={{ textAlign: "center", color: "var(--text3)", padding: "20px" }}>
-                <div style={{ fontSize: "2.5rem", marginBottom: "8px" }}>📹</div>
-                <div>Camera is currently OFF</div>
-                <div style={{ fontSize: "0.8rem", marginTop: "4px" }}>Click "Start Webcam / Camera" button above</div>
+            {!on && (
+              <div className="camera-off-overlay">
+                <div style={{ fontSize: "3rem", marginBottom: "10px" }}>📹</div>
+                <div style={{ fontWeight: 600, fontSize: "1.1rem", color: "var(--text)" }}>Webcam is currently OFF</div>
+                <p style={{ fontSize: "0.85rem", color: "var(--text3)", margin: "8px 0 16px", maxWidth: "340px", lineHeight: 1.4 }}>
+                  Neeche button click karein aur browser me Camera ko <b>"Allow"</b> karein.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => startCamera()}
+                  disabled={busy}
+                  style={{
+                    background: "var(--grad-btn)",
+                    color: "#fff",
+                    padding: "10px 24px",
+                    borderRadius: "var(--radius-sm)",
+                    fontWeight: 600,
+                    fontSize: "0.95rem",
+                    cursor: "pointer",
+                    boxShadow: "0 0 16px rgba(99,102,241,0.4)"
+                  }}
+                >
+                  {busy ? "⏳ Opening Camera…" : "▶ Start Webcam / Camera"}
+                </button>
               </div>
             )}
           </div>
@@ -896,6 +969,7 @@ function NlpAssistant() {
 /* ---------- App ---------- */
 const TABS = [
   ["predict", "🔍 Predict + Explain"],
+  ["live", "📹 Live Webcam"],
   ["nlp", "💬 NLP Driver Assistant"],
   ["robust", "🧪 Robustness Lab"],
   ["batch", "📦 Batch"],
@@ -945,7 +1019,8 @@ export default function App() {
         </aside>
         <main>
           <nav>{TABS.map(([k, l]) => (<button key={k} className={tab === k ? "active" : ""} onClick={() => setTab(k)}>{l}</button>))}</nav>
-          {tab === "predict" && <Predict s={s} />}
+          {tab === "predict" && <Predict s={s} onOpenLive={() => setTab("live")} />}
+          {tab === "live" && <LiveWebcam s={s} />}
           {tab === "nlp" && <NlpAssistant />}
           {tab === "robust" && <Robustness />}
           {tab === "batch" && <Batch s={s} />}

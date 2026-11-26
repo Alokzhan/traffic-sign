@@ -363,3 +363,17 @@ section>*:nth-child(5){animation-delay:.20s}
   to { opacity: 1; transform: scale(1.1); }
 }
 
+.camera-off-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: rgba(10, 15, 30, 0.94);
+  backdrop-filter: blur(8px);
+  padding: 24px;
+  text-align: center;
+  z-index: 5;
+}
+
