@@ -30,7 +30,7 @@ function DropZone({ onFiles, multiple = false, label }) {
 function Bars({ classes, probs, top }) {
   const [showAll, setShowAll] = useState(false);
   if (!classes || !probs) return null;
-  
+
   const indexed = probs.map((p, i) => ({ c: classes[i], p, i })).sort((a, b) => b.p - a.p);
   const visible = showAll || classes.length <= 10 ? indexed : indexed.slice(0, 8);
 
@@ -390,7 +390,7 @@ function LiveWebcam({ s }) {
         const s = activeTrack.getSettings?.();
         if (s?.deviceId) setSelectedDev(s.deviceId);
       }
-    } catch (_) {}
+    } catch (_) { }
   }
 
   // Continuous real-time scan loop
@@ -757,7 +757,7 @@ function Batch({ s }) {
     const head = "file,prediction,confidence,uncertainty,status\n";
     const body = rows.map((r) =>
       [r.file, r.prediction, r.confidence.toFixed(4), r.entropy.toFixed(3),
-       r.is_other ? "NOT_A_SIGN" : (isUncertain(r.confidence, r.entropy, s) ? "UNCERTAIN" : "OK")].join(",")).join("\n");
+      r.is_other ? "NOT_A_SIGN" : (isUncertain(r.confidence, r.entropy, s) ? "UNCERTAIN" : "OK")].join(",")).join("\n");
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([head + body], { type: "text/csv" }));
     a.download = "predictions.csv"; a.click();
@@ -997,7 +997,7 @@ export default function App() {
       <header>
         <div>
           <h1>🚦 Traffic Sign AI Lab</h1>
-          <p style={{color:"var(--text3)",fontSize:".82rem",marginTop:"2px",fontWeight:500}}>
+          <p style={{ color: "var(--text3)", fontSize: ".82rem", marginTop: "2px", fontWeight: 500 }}>
             Deep Residual CNN + Calibrated ML + NLP Semantic Advisory — 44 Classes (43 GTSRB Signs + 1 Open-Set Other)
           </p>
         </div>
