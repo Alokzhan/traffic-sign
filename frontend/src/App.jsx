@@ -257,21 +257,10 @@ function LiveWebcam({ s }) {
     setLiveResult(null);
   }
 
-  // Auto-start camera on mount and clean up on unmount
+  // Cleanup on unmount
   useEffect(() => {
-    startCamera();
     return () => stopCamera();
   }, []);
-
-  // Ensure video element syncs when stream is ready
-  useEffect(() => {
-    if (on && videoRef.current && streamRef.current) {
-      videoRef.current.muted = true;
-      videoRef.current.playsInline = true;
-      videoRef.current.srcObject = streamRef.current;
-      videoRef.current.play().catch((e) => console.warn("Video sync play error:", e));
-    }
-  }, [on]);
 
   async function startCamera(devId = selectedDev) {
     setErr("");
@@ -293,19 +282,11 @@ function LiveWebcam({ s }) {
     if (devId) {
       attempts.push({ video: { deviceId: { exact: devId } }, audio: false });
     }
-    const isMobile = typeof navigator !== "undefined" && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || "");
-    if (isMobile) {
-      attempts.push(
-        { video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false },
-        { video: { facingMode: "user" }, audio: false }
-      );
-    } else {
-      attempts.push(
-        { video: { width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false },
-        { video: { facingMode: "user" }, audio: false }
-      );
-    }
-    attempts.push({ video: true, audio: false });
+    attempts.push(
+      { video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false },
+      { video: { facingMode: "user" }, audio: false },
+      { video: true, audio: false }
+    );
 
     let st = null;
     let lastErr = null;
@@ -334,16 +315,11 @@ function LiveWebcam({ s }) {
 
     streamRef.current = st;
     if (videoRef.current) {
-      videoRef.current.muted = true;
-      videoRef.current.playsInline = true;
       videoRef.current.srcObject = st;
-      videoRef.current.onloadedmetadata = () => {
-        videoRef.current?.play().catch((playErr) => console.warn("Video metadata play error:", playErr));
-      };
       try {
         await videoRef.current.play();
       } catch (playErr) {
-        console.warn("Direct play error:", playErr);
+        console.warn("Video play error:", playErr);
       }
     }
 
@@ -503,31 +479,17 @@ function LiveWebcam({ s }) {
       <div className="live-layout">
         <div>
           <div className="vwrap">
-            <video
-              ref={videoRef}
-              playsInline
-              muted
-              autoPlay
-              style={{ display: on ? "block" : "none" }}
-            />
+            <video ref={videoRef} playsInline muted autoPlay />
             {on && (
               <div className="viewfinder">
                 {scanning && <div className="scan-line" />}
               </div>
             )}
             {!on && !busy && (
-              <div style={{ textAlign: "center", color: "var(--text3)", padding: "24px 20px" }}>
-                <div style={{ fontSize: "2.8rem", marginBottom: "10px" }}>📹</div>
-                <div style={{ fontWeight: 600, color: "var(--text)", fontSize: "1.05rem" }}>Camera is currently OFF</div>
-                <div style={{ fontSize: "0.85rem", marginTop: "6px", color: "var(--text3)" }}>
-                  Browser me Camera allow karein ya upar <b>"▶ Start Webcam / Camera"</b> click karein.
-                </div>
-              </div>
-            )}
-            {busy && !on && (
-              <div style={{ textAlign: "center", color: "var(--cyan)", padding: "24px 20px" }}>
-                <div style={{ fontSize: "2.2rem", marginBottom: "10px" }}>⏳</div>
-                <div style={{ fontWeight: 600 }}>Webcam initialize ho raha hai…</div>
+              <div style={{ textAlign: "center", color: "var(--text3)", padding: "20px" }}>
+                <div style={{ fontSize: "2.5rem", marginBottom: "8px" }}>📹</div>
+                <div>Camera is currently OFF</div>
+                <div style={{ fontSize: "0.8rem", marginTop: "4px" }}>Click "Start Webcam / Camera" button above</div>
               </div>
             )}
           </div>
@@ -934,7 +896,6 @@ function NlpAssistant() {
 /* ---------- App ---------- */
 const TABS = [
   ["predict", "🔍 Predict + Explain"],
-  ["live", "📹 Live Webcam"],
   ["nlp", "💬 NLP Driver Assistant"],
   ["robust", "🧪 Robustness Lab"],
   ["batch", "📦 Batch"],
@@ -984,8 +945,7 @@ export default function App() {
         </aside>
         <main>
           <nav>{TABS.map(([k, l]) => (<button key={k} className={tab === k ? "active" : ""} onClick={() => setTab(k)}>{l}</button>))}</nav>
-          {tab === "predict" && <Predict s={s} onOpenLive={() => setTab("live")} />}
-          {tab === "live" && <LiveWebcam s={s} />}
+          {tab === "predict" && <Predict s={s} />}
           {tab === "nlp" && <NlpAssistant />}
           {tab === "robust" && <Robustness />}
           {tab === "batch" && <Batch s={s} />}
